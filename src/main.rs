@@ -51,6 +51,8 @@ mod desktop;
 mod dev_build;
 #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 mod dictation;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod discord_voice;
 mod durable;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod feedback;

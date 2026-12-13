@@ -112,7 +112,7 @@ pub struct AudioSuppressor {
     hold: Hold,
     requests: Option<Sender<SessionRequest>>,
     active: AtomicBool,
-    discord: Option<std::sync::Mutex<crate::windows::discord_voice::DiscordHold>>,
+    discord: Option<std::sync::Mutex<crate::discord_voice::DiscordHold>>,
 }
 
 impl AudioSuppressor {
@@ -125,7 +125,7 @@ impl AudioSuppressor {
     pub fn start(mode: WhileDictating) -> Self {
         let mut suppressor = Self::for_hold(Hold::dictation(mode));
         suppressor.discord = Some(std::sync::Mutex::new(
-            crate::windows::discord_voice::DiscordHold::new(),
+            crate::discord_voice::DiscordHold::new(),
         ));
         suppressor
     }

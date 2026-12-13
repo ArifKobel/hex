@@ -155,7 +155,7 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "discord_voice",
         Kind::Choice(&["off", "mute", "deafen"]),
-        "Windows: mute (microphone) or deafen (microphone and sound) Discord while you dictate",
+        "Windows and macOS: mute (microphone) or deafen (microphone and sound) Discord while you dictate",
     ),
     optional(
         "discord_client_id",

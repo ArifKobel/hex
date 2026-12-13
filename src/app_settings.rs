@@ -343,7 +343,7 @@ pub struct AppSettings {
     pub recording_duck_volume: f32,
     /// With Pause media on macOS, also pause a browser that is audibly playing.
     pub pause_browser_media: bool,
-    /// Windows: what Hex does to your Discord voice state while you dictate.
+    /// Windows and macOS: what Hex does to your Discord voice state while you dictate.
     pub discord_voice: DiscordVoice,
     /// Client ID of your own Discord application, for Discord's local RPC.
     pub discord_client_id: Option<String>,

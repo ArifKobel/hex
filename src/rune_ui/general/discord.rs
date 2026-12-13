@@ -69,7 +69,10 @@ fn link(ui: &Ui) -> Link {
 }
 
 pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
-    if ui.platform.caps.os != super::super::platform::Os::Windows {
+    if !matches!(
+        ui.platform.caps.os,
+        super::super::platform::Os::Windows | super::super::platform::Os::Macos
+    ) {
         return Vec::new();
     }
     let linked = link(ui);
@@ -550,40 +553,41 @@ fn portal_button(p: Paint) -> El {
     )
 }
 
-#[cfg(target_os = "windows")]
-use crate::windows::discord_voice::{Failure, Status};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use crate::discord_voice::{Failure, Status};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn status() -> Status {
-    crate::windows::discord_voice::status()
+    crate::discord_voice::status()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn revision() -> u64 {
-    crate::windows::discord_voice::revision()
+    crate::discord_voice::revision()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn reset_status() {
-    crate::windows::discord_voice::reset_status();
+    crate::discord_voice::reset_status();
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn linked_user(client_id: &str) -> Option<String> {
-    crate::windows::discord_voice::linked_user(client_id)
+    crate::discord_voice::linked_user(client_id)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn start(app: DiscordApp) {
-    crate::windows::discord_voice::connect(app);
+    crate::discord_voice::connect(app);
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn disconnect() {
-    crate::windows::discord_voice::disconnect();
+    crate::discord_voice::disconnect();
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[allow(dead_code)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Failure {
     NotRunning,
@@ -592,7 +596,8 @@ enum Failure {
     Other(String),
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[allow(dead_code)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Status {
     Idle,
@@ -601,28 +606,28 @@ enum Status {
     Failed(Failure),
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn status() -> Status {
     Status::Idle
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn revision() -> u64 {
     0
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn reset_status() {}
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn linked_user(_client_id: &str) -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn start(_app: DiscordApp) {}
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn disconnect() {}
 
 #[cfg(test)]

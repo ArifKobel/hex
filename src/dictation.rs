@@ -717,6 +717,8 @@ struct Recording {
     suppression_reports: Option<mpsc::Receiver<CaptureInstant>>,
     #[cfg(target_os = "macos")]
     capture: Option<crate::audio::recording_environment::CaptureMarker>,
+    #[cfg(target_os = "macos")]
+    discord: Option<crate::discord_voice::DiscordHold>,
     /// Keeps Apple's on-device model loaded for Labs › Clean up with Apple
     /// Intelligence from the moment this recording is intentional (at start,
     /// or when it passes the hold threshold) until it is dropped.
@@ -783,6 +785,8 @@ impl Recording {
             suppression_reports: None,
             #[cfg(target_os = "macos")]
             capture: None,
+            #[cfg(target_os = "macos")]
+            discord: None,
             #[cfg(target_os = "macos")]
             apple_warmth: None,
             #[cfg(target_os = "linux")]
@@ -1142,6 +1146,11 @@ impl DictationCapture {
             };
             recording.environment = environment;
             recording.suppression_reports = reports;
+            if self.recording_environment.is_some() {
+                let mut discord = crate::discord_voice::DiscordHold::new();
+                discord.engage();
+                recording.discord = Some(discord);
+            }
             recording.capture = self
                 .recording_environment
                 .is_some()
@@ -1231,6 +1240,7 @@ impl DictationCapture {
         &mut self,
     ) -> Option<crate::audio::recording_environment::RecordingEnvironmentSession> {
         let environment = self.recording.as_mut().map(|recording| {
+            recording.discord = None;
             std::mem::replace(
                 &mut recording.environment,
                 RecordingEnvironmentState::Disabled,

@@ -2,7 +2,6 @@ pub(crate) mod app;
 pub(crate) mod audio_control;
 pub(crate) mod context;
 pub(crate) mod dictation;
-pub(crate) mod discord_voice;
 pub(crate) mod full_screen;
 pub(crate) mod gpu_fallback;
 pub(crate) mod input;

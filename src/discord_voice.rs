@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,6 +57,7 @@ pub enum Status {
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
 static REVISION: AtomicU64 = AtomicU64::new(0);
+static NEXT_HOLD: AtomicU64 = AtomicU64::new(1);
 
 fn set_status(status: Status) {
     *STATUS.lock().unwrap_or_else(|error| error.into_inner()) = status;
@@ -117,7 +117,7 @@ pub struct DiscordHold {
 impl DiscordHold {
     pub fn new() -> Self {
         Self {
-            id: crate::audio::effect_holds::next_session_id(),
+            id: NEXT_HOLD.fetch_add(1, Ordering::Relaxed),
             engaged: false,
         }
     }
@@ -320,8 +320,14 @@ fn collapse(requests: Vec<Request>) -> Vec<Request> {
         .collect()
 }
 
+#[cfg(target_os = "windows")]
+type Pipe = std::fs::File;
+
+#[cfg(target_os = "macos")]
+type Pipe = std::os::unix::net::UnixStream;
+
 struct Client {
-    pipe: File,
+    pipe: Pipe,
     nonce: u64,
 }
 
@@ -465,11 +471,37 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-fn open_pipe() -> Result<File> {
+#[cfg(target_os = "windows")]
+fn open_pipe() -> Result<Pipe> {
     for index in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{index}");
-        if let Ok(pipe) = OpenOptions::new().read(true).write(true).open(&path) {
+        if let Ok(pipe) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+        {
             return Ok(pipe);
+        }
+    }
+    bail!(Failure::NotRunning)
+}
+
+#[cfg(target_os = "macos")]
+fn open_pipe() -> Result<Pipe> {
+    let mut dirs: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    dirs.push(std::env::temp_dir());
+    dirs.push(PathBuf::from("/tmp"));
+    for dir in dirs {
+        for index in 0..10 {
+            if let Ok(stream) =
+                std::os::unix::net::UnixStream::connect(dir.join(format!("discord-ipc-{index}")))
+            {
+                return Ok(stream);
+            }
         }
     }
     bail!(Failure::NotRunning)
