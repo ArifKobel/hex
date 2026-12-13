@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           export HEX_RELEASE_DIST="$(cygpath -u "$RUNNER_TEMP")/dist"
-          source/scripts/build-windows.sh
+          bash -x source/scripts/build-windows.sh
       - name: Build the installer
         shell: pwsh
         env:
