@@ -78,7 +78,7 @@ if [ "$(uname -m)" = "$arch" ]; then
   pair=$(mktemp -d)
   cp "$executable" "$pair/hex.exe"
   cp "$console" "$pair/hex.com"
-  test "$("$pair/hex.com" --version | awk 'NF { value=$NF } END { print value }')" = "$version"
+  test "$("$pair/hex.com" -V | awk 'NF { value=$NF } END { print value }')" = "$version"
   rm -rf "$pair"
 fi
 echo "$executable"
