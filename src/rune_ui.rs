@@ -1130,6 +1130,7 @@ impl Ui {
             Modal::Vocabulary => vocabulary::on_close(self),
             Modal::Calls => calls::on_close(self),
             Modal::HistoryStats | Modal::AgentSetup => {}
+            Modal::DiscordSetup => general::discord::on_close(self),
             #[cfg(hex_capture)]
             Modal::RoutingRules => scrawl::routing_rules::on_close(self),
         }
@@ -1351,6 +1352,7 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
             && on_screen,
     );
     changed |= history::poll(ui);
+    changed |= general::discord::poll(ui);
     #[cfg(hex_capture)]
     let mut changed = scrawl::poll_list(ui) | changed;
     #[cfg(all(target_os = "macos", hex_capture))]
@@ -1604,6 +1606,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             layer.extend(history::stats_modal(ui, p, cx).into_iter().flatten());
         }
         Some(Modal::AgentSetup) => layer.extend(agent_card::modal(ui, p)),
+        Some(Modal::DiscordSetup) => layer.extend(general::discord::modal(ui, p)),
         #[cfg(hex_capture)]
         Some(Modal::RoutingRules) => layer.extend(scrawl::routing_rules::modal(ui, p)),
         None => {}

@@ -2,8 +2,9 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Result, bail, eyre};
@@ -23,20 +24,76 @@ enum Request {
     Engage { id: u64, mode: DiscordVoice },
     Release { id: u64 },
     Connect(DiscordApp),
+    Disconnect,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Failure {
+    NotRunning,
+    BadCredentials,
+    Denied,
+    Other(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRunning => write!(f, "Discord is not running"),
+            Self::BadCredentials => write!(f, "Discord rejected the Client ID or Client Secret"),
+            Self::Denied => write!(f, "the authorization was declined in Discord"),
+            Self::Other(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for Failure {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Status {
     Idle,
     Connecting,
-    Connected,
-    Failed(String),
+    Connected(String),
+    Failed(Failure),
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
+static REVISION: AtomicU64 = AtomicU64::new(0);
 
 fn set_status(status: Status) {
     *STATUS.lock().unwrap_or_else(|error| error.into_inner()) = status;
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
+pub fn reset_status() {
+    set_status(Status::Idle);
+}
+
+static LINKED: Mutex<Option<Option<(String, String)>>> = Mutex::new(None);
+
+pub fn linked_user(client_id: &str) -> Option<String> {
+    let mut linked = LINKED.lock().unwrap_or_else(|error| error.into_inner());
+    let entry = linked.get_or_insert_with(|| {
+        Tokens::load_any().map(|tokens| (tokens.client_id, tokens.username))
+    });
+    match entry {
+        Some((id, name)) if id == client_id => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn set_linked(value: Option<(String, String)>) {
+    *LINKED.lock().unwrap_or_else(|error| error.into_inner()) = Some(value);
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
+pub fn disconnect() {
+    if let Some(worker) = worker() {
+        let _ = worker.send(Request::Disconnect);
+    }
 }
 
 pub fn status() -> Status {
@@ -158,6 +215,15 @@ impl Worker {
                         tracing::warn!(error = %error, "could not connect to Discord");
                     }
                 }
+                Request::Disconnect => {
+                    self.restore();
+                    self.holders.clear();
+                    self.client = None;
+                    self.app = None;
+                    Tokens::forget();
+                    set_linked(None);
+                    set_status(Status::Idle);
+                }
             }
         }
     }
@@ -201,12 +267,16 @@ impl Worker {
                     .ok_or_else(|| eyre!("enter the Client ID and Client Secret first"))?;
                 set_status(Status::Connecting);
                 match Client::connect(app) {
-                    Ok(client) => {
-                        set_status(Status::Connected);
+                    Ok((client, username)) => {
+                        set_status(Status::Connected(username));
                         self.client = Some(client);
                     }
                     Err(error) => {
-                        set_status(Status::Failed(error.to_string()));
+                        let failure = match error.downcast_ref::<Failure>() {
+                            Some(failure) => failure.clone(),
+                            None => Failure::Other(error.to_string()),
+                        };
+                        set_status(Status::Failed(failure));
                         return Err(error);
                     }
                 }
@@ -230,14 +300,14 @@ fn collapse(requests: Vec<Request>) -> Vec<Request> {
         .iter()
         .filter_map(|request| match request {
             Request::Release { id } => Some(*id),
-            Request::Engage { .. } | Request::Connect(_) => None,
+            Request::Engage { .. } | Request::Connect(_) | Request::Disconnect => None,
         })
         .collect();
     let engaged: HashSet<u64> = requests
         .iter()
         .filter_map(|request| match request {
             Request::Engage { id, .. } => Some(*id),
-            Request::Release { .. } | Request::Connect(_) => None,
+            Request::Release { .. } | Request::Connect(_) | Request::Disconnect => None,
         })
         .collect();
     requests
@@ -245,7 +315,7 @@ fn collapse(requests: Vec<Request>) -> Vec<Request> {
         .filter(|request| match request {
             Request::Engage { id, .. } => !released.contains(id),
             Request::Release { id } => !engaged.contains(id),
-            Request::Connect(_) => true,
+            Request::Connect(_) | Request::Disconnect => true,
         })
         .collect()
 }
@@ -256,7 +326,7 @@ struct Client {
 }
 
 impl Client {
-    fn connect(app: DiscordApp) -> Result<Self> {
+    fn connect(app: DiscordApp) -> Result<(Self, String)> {
         let pipe = open_pipe()?;
         let mut client = Self { pipe, nonce: 0 };
         client.write(OP_HANDSHAKE, &json!({ "v": 1, "client_id": app.client_id }))?;
@@ -264,41 +334,63 @@ impl Client {
         if op == OP_CLOSE || ready["evt"] != "READY" {
             bail!("Discord refused the connection: {ready}");
         }
-        client.authenticate(&app)?;
-        Ok(client)
+        let username = client.authenticate(&app)?;
+        Ok((client, username))
     }
 
-    fn authenticate(&mut self, app: &DiscordApp) -> Result<()> {
-        if let Some(saved) = Tokens::load(&app.client_id) {
-            if !saved.expired() && self.try_token(&saved.access_token)? {
-                return Ok(());
-            }
-            if let Ok(fresh) = Tokens::refresh(app, &saved.refresh_token)
-                && self.try_token(&fresh.access_token)?
+    fn authenticate(&mut self, app: &DiscordApp) -> Result<String> {
+        if let Some(mut saved) = Tokens::load(&app.client_id) {
+            if !saved.expired()
+                && let Some(username) = self.try_token(&saved.access_token)?
             {
+                if saved.username != username {
+                    saved.username = username.clone();
+                    saved.save();
+                }
+                return Ok(username);
+            }
+            if let Ok(mut fresh) = Tokens::refresh(app, &saved.refresh_token)
+                && let Some(username) = self.try_token(&fresh.access_token)?
+            {
+                fresh.username = username.clone();
                 fresh.save();
-                return Ok(());
+                return Ok(username);
             }
         }
-        let authorized = self.command(
-            "AUTHORIZE",
-            json!({ "client_id": app.client_id, "scopes": SCOPES }),
-        )?;
+        let authorized = self
+            .command(
+                "AUTHORIZE",
+                json!({ "client_id": app.client_id, "scopes": SCOPES }),
+            )
+            .map_err(|error| match error.downcast_ref::<Refused>() {
+                Some(_) => Failure::Denied.into(),
+                None => error,
+            })?;
         let code = authorized["code"]
             .as_str()
             .ok_or_else(|| eyre!("Discord sent no authorization code"))?;
-        let tokens = Tokens::exchange(app, code)?;
-        if !self.try_token(&tokens.access_token)? {
-            bail!("Discord rejected the new access token");
-        }
+        let mut tokens = Tokens::exchange(app, code).map_err(|_| eyre!(Failure::BadCredentials))?;
+        let Some(username) = self.try_token(&tokens.access_token)? else {
+            bail!(Failure::BadCredentials);
+        };
+        tokens.username = username.clone();
         tokens.save();
-        Ok(())
+        Ok(username)
     }
 
-    fn try_token(&mut self, token: &str) -> Result<bool> {
+    fn try_token(&mut self, token: &str) -> Result<Option<String>> {
         match self.command("AUTHENTICATE", json!({ "access_token": token })) {
-            Ok(_) => Ok(true),
-            Err(error) if error.downcast_ref::<Refused>().is_some() => Ok(false),
+            Ok(data) => {
+                let user = &data["user"];
+                let name = user["global_name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| user["username"].as_str())
+                    .unwrap_or("Discord")
+                    .to_owned();
+                Ok(Some(name))
+            }
+            Err(error) if error.downcast_ref::<Refused>().is_some() => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -380,7 +472,7 @@ fn open_pipe() -> Result<File> {
             return Ok(pipe);
         }
     }
-    bail!("Discord is not running")
+    bail!(Failure::NotRunning)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -389,6 +481,8 @@ struct Tokens {
     access_token: String,
     refresh_token: String,
     expires_at: u64,
+    #[serde(default)]
+    username: String,
 }
 
 #[derive(Deserialize)]
@@ -405,10 +499,19 @@ impl Tokens {
             .map(|dir| dir.join("discord-rpc.json"))
     }
 
-    fn load(client_id: &str) -> Option<Self> {
+    fn load_any() -> Option<Self> {
         let bytes = std::fs::read(Self::path()?).ok()?;
-        let tokens: Self = serde_json::from_slice(&bytes).ok()?;
-        (tokens.client_id == client_id).then_some(tokens)
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn load(client_id: &str) -> Option<Self> {
+        Self::load_any().filter(|tokens| tokens.client_id == client_id)
+    }
+
+    fn forget() {
+        if let Some(path) = Self::path() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     fn save(&self) {
@@ -423,6 +526,7 @@ impl Tokens {
         {
             tracing::warn!(%error, "could not save the Discord token");
         }
+        set_linked(Some((self.client_id.clone(), self.username.clone())));
     }
 
     fn expired(&self) -> bool {
@@ -475,6 +579,7 @@ impl Tokens {
             access_token: reply.access_token,
             refresh_token: reply.refresh_token,
             expires_at: now() + reply.expires_in,
+            username: String::new(),
         })
     }
 }
@@ -496,7 +601,7 @@ mod tests {
             .map(|request| match request {
                 Request::Engage { id, .. } => (true, *id),
                 Request::Release { id } => (false, *id),
-                Request::Connect(_) => (false, 0),
+                Request::Connect(_) | Request::Disconnect => (false, 0),
             })
             .collect()
     }

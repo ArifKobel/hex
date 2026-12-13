@@ -11,6 +11,7 @@ pub(crate) enum Modal {
     HistoryStats,
     /// General's Agent setup, from the Control with an agent card.
     AgentSetup,
+    DiscordSetup,
     #[cfg(hex_capture)]
     RoutingRules,
 }
