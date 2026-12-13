@@ -369,7 +369,10 @@ impl Client {
                 json!({ "client_id": app.client_id, "scopes": SCOPES }),
             )
             .map_err(|error| match error.downcast_ref::<Refused>() {
-                Some(_) => Failure::Denied.into(),
+                Some(refused) => {
+                    tracing::warn!(%refused, "Discord refused the authorization");
+                    Failure::Denied.into()
+                }
                 None => error,
             })?;
         let code = authorized["code"]
