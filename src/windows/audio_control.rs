@@ -160,6 +160,15 @@ impl AudioSuppressor {
         }
     }
 
+    pub fn engage_discord(&self) {
+        if let Some(discord) = &self.discord {
+            discord
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .engage();
+        }
+    }
+
     pub fn suppress(&self) {
         if let Some(discord) = &self.discord {
             discord

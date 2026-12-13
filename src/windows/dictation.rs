@@ -709,6 +709,7 @@ pub fn run(
                 // microphone's does. A failed stream keeps its backoff, but
                 // the press asks for the microphone now.
                 HotkeyAction::Start if phase.is_idle() => {
+                    audio_suppressor.engage_discord();
                     // The window in front now, where a paste returns if the
                     // desktop or a taskbar is in front when it is sent.
                     let return_to = crate::windows::paste::CaptureWindow::read();
@@ -1167,6 +1168,7 @@ pub fn run(
                     }
                 }
                 if discard_pending {
+                    audio_suppressor.restore();
                     hotkey.command_capture(None);
                     events.dictation(DictationPhase::Discarded, "")?;
                     if let Some(indicator) = &indicator {
