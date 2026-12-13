@@ -1,0 +1,147 @@
+name: Fork release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      HEX_WINDOWS_ARCH: x86_64
+      HEX_LOCAL_BUILD: "1"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Install the Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - name: Install SPIRV-Headers for the Vulkan backend
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+      - id: version
+        name: Read the version
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --manifest-path source/Cargo.toml | jq -r '.packages[] | select(.name == "hex") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build hex.exe and hex.com
+        shell: bash
+        run: |
+          export HEX_RELEASE_DIST="$(cygpath -u "$RUNNER_TEMP")/dist"
+          source/scripts/build-windows.sh
+      - name: Build the installer
+        shell: pwsh
+        env:
+          HEX_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/installer"
+          source/scripts/build-windows-installer.ps1 `
+            -Executable "$env:RUNNER_TEMP/dist/hex-$env:HEX_VERSION-windows-x64.exe" `
+            -Console "$env:RUNNER_TEMP/dist/hex-$env:HEX_VERSION-windows-x64.com" `
+            -Version $env:HEX_VERSION -Arch x86_64 -OutDir $out
+          Get-ChildItem $out | Where-Object { $_.Name -notlike 'hex-setup-*.exe' } | Remove-Item -Recurse -Force
+          Get-ChildItem $out | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '^hex-setup-', 'Hex-Discord-Setup-') }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/installer
+          if-no-files-found: error
+
+  macos:
+    name: macOS DMG
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      HEX_LOCAL_BUILD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Install the Metal toolchain
+        run: xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build Hex.app and the DMG
+        run: |
+          scripts/setup.sh
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "hex") | .version')
+          bundle=$(HEX_RELEASE_UNSIGNED=1 scripts/build-app.sh | tail -n 1)
+          staging="$RUNNER_TEMP/staging"
+          mkdir -p "$staging" "$RUNNER_TEMP/dmg"
+          /usr/bin/ditto "$bundle" "$staging/Hex.app"
+          ln -s /Applications "$staging/Applications"
+          dmg="$RUNNER_TEMP/dmg/Hex-Discord-$version-macos-arm64.dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil create -volname Hex -srcfolder "$staging" -ov -format UDZO "$dmg" && break
+            echo "hdiutil create failed (attempt $attempt); retrying" >&2
+            rm -f "$dmg"
+            sleep 5
+          done
+          test -f "$dmg"
+          hdiutil verify "$dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-dmg
+          path: ${{ runner.temp }}/dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    needs: [windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows.outputs.version }}
+          RUN: ${{ github.run_number }}
+        run: |
+          cat > notes.md <<'EOF'
+          Hex mit Discord-Mute: Solange du den Diktier-Hotkey benutzt, schaltet Hex dich in Discord stumm (Mute) oder komplett stumm (Deafen).
+
+          Installation
+          - Windows: Hex-Discord-Setup-...-windows-x64.exe ausführen. SmartScreen warnt, weil der Installer nicht signiert ist: Weitere Informationen, dann Trotzdem ausführen.
+          - macOS (Apple Silicon): DMG öffnen und Hex in Programme ziehen. Beim ersten Start blockiert macOS die App: Systemeinstellungen, Datenschutz & Sicherheit, Trotzdem öffnen.
+
+          Einrichten
+          Einstellungen, General, Karte Discord, Einrichten. Das Fenster führt durch die eigene Discord-App (Client ID, Client Secret, Redirect http://localhost) und die Bestätigung in Discord.
+
+          Automatische Updates sind in diesem Build aus, damit die offizielle Version ohne Discord-Funktion ihn nicht ersetzt.
+          EOF
+          gh release create "discord-$VERSION-$RUN" artifacts/* \
+            --target "$GITHUB_SHA" \
+            --title "Hex $VERSION mit Discord-Mute (Build $RUN)" \
+            --notes-file notes.md
