@@ -162,7 +162,11 @@ jobs:
 
           Installation
           - Windows: Hex-Discord-Setup-...-windows-x64.exe ausführen. SmartScreen warnt, weil der Installer nicht signiert ist: Weitere Informationen, dann Trotzdem ausführen.
-          - macOS (Apple Silicon): DMG öffnen und Hex in Programme ziehen. Beim ersten Start blockiert macOS die App: Systemeinstellungen, Datenschutz & Sicherheit, Trotzdem öffnen.
+          - macOS (Apple Silicon): Terminal öffnen und diese Zeile einfügen, sie lädt, installiert und startet Hex ohne Gatekeeper-Warnung:
+
+                curl -fsSL https://raw.githubusercontent.com/ArifKobel/hex/dev/scripts/install-fork-macos.sh | sh
+
+            Alternativ die DMG öffnen und Hex in Programme ziehen. Dann blockiert macOS den ersten Start: Systemeinstellungen, Datenschutz & Sicherheit, Trotzdem öffnen.
 
           Einrichten
           Einstellungen, General, Karte Discord, Einrichten. Das Fenster führt durch die eigene Discord-App (Client ID, Client Secret, Redirect http://localhost) und die Bestätigung in Discord.
