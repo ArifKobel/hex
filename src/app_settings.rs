@@ -76,6 +76,8 @@ static RECORDING_DUCK_VOLUME: AtomicU32 = AtomicU32::new(DEFAULT_RECORDING_DUCK_
 static RECORDING_AUDIO_BEHAVIOR: AtomicU8 =
     AtomicU8::new(RecordingAudioBehavior::DoNothing.encoded());
 static DOUBLE_TAP_LOCK: AtomicBool = AtomicBool::new(DEFAULT_DOUBLE_TAP_LOCK);
+static DISCORD_VOICE: AtomicU8 = AtomicU8::new(DiscordVoice::Off.encoded());
+static DISCORD_APP: RwLock<Option<DiscordApp>> = RwLock::new(None);
 static DOUBLE_TAP_ONLY: AtomicBool = AtomicBool::new(false);
 static SHORTCUT_TOGGLE: AtomicBool = AtomicBool::new(false);
 static MEETINGS_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -246,6 +248,43 @@ pub enum RecordingAudioBehavior {
 
 pub use crate::dictation::text_replacements::TextReplacement;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscordVoice {
+    #[default]
+    Off,
+    Mute,
+    Deafen,
+}
+
+impl DiscordVoice {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Mute, Self::Deafen];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Do nothing",
+            Self::Mute => "Mute",
+            Self::Deafen => "Full mute",
+        }
+    }
+
+    const fn encoded(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::Mute => 1,
+            Self::Deafen => 2,
+        }
+    }
+
+    fn decode(value: u8) -> Self {
+        match value {
+            1 => Self::Mute,
+            2 => Self::Deafen,
+            _ => Self::Off,
+        }
+    }
+}
+
 impl RecordingAudioBehavior {
     pub const ALL: [Self; 4] = [Self::Mute, Self::PauseMedia, Self::Duck, Self::DoNothing];
 
@@ -304,6 +343,12 @@ pub struct AppSettings {
     pub recording_duck_volume: f32,
     /// With Pause media on macOS, also pause a browser that is audibly playing.
     pub pause_browser_media: bool,
+    /// Windows: what Hex does to your Discord voice state while you dictate.
+    pub discord_voice: DiscordVoice,
+    /// Client ID of your own Discord application, for Discord's local RPC.
+    pub discord_client_id: Option<String>,
+    /// Client secret of that Discord application.
+    pub discord_client_secret: Option<String>,
     pub double_tap_lock: bool,
     pub double_tap_only: bool,
     pub shortcut_mode: crate::dictation::ShortcutMode,
@@ -501,6 +546,9 @@ impl Default for AppSettings {
             recording_audio_behavior: RecordingAudioBehavior::DoNothing,
             recording_duck_volume: DEFAULT_RECORDING_DUCK_VOLUME,
             pause_browser_media: false,
+            discord_voice: DiscordVoice::Off,
+            discord_client_id: None,
+            discord_client_secret: None,
             double_tap_lock: DEFAULT_DOUBLE_TAP_LOCK,
             double_tap_only: false,
             shortcut_mode: crate::dictation::ShortcutMode::Hold,
@@ -865,6 +913,19 @@ impl AppSettings {
         RECORDING_DUCK_VOLUME.store(self.recording_duck_volume.to_bits(), Ordering::Relaxed);
         RECORDING_AUDIO_BEHAVIOR.store(self.recording_audio_behavior.encoded(), Ordering::Relaxed);
         PAUSE_BROWSER_MEDIA.store(self.pause_browser_media, Ordering::Relaxed);
+        DISCORD_VOICE.store(self.discord_voice.encoded(), Ordering::Relaxed);
+        *DISCORD_APP
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) =
+            match (&self.discord_client_id, &self.discord_client_secret) {
+                (Some(id), Some(secret)) if !id.trim().is_empty() && !secret.trim().is_empty() => {
+                    Some(DiscordApp {
+                        client_id: id.trim().to_owned(),
+                        client_secret: secret.trim().to_owned(),
+                    })
+                }
+                _ => None,
+            };
         DOUBLE_TAP_LOCK.store(self.double_tap_lock, Ordering::Relaxed);
         DOUBLE_TAP_ONLY.store(
             self.double_tap_lock
@@ -1332,6 +1393,23 @@ pub fn recording_audio_behavior() -> RecordingAudioBehavior {
 
 pub fn pause_browser_media() -> bool {
     PAUSE_BROWSER_MEDIA.load(Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiscordApp {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+pub fn discord_voice() -> DiscordVoice {
+    DiscordVoice::decode(DISCORD_VOICE.load(Ordering::Relaxed))
+}
+
+pub fn discord_app() -> Option<DiscordApp> {
+    DISCORD_APP
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

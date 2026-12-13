@@ -153,6 +153,21 @@ pub(super) const KEYS: &[Key] = &[
         "Labs: also pause a playing browser tab while dictating (macOS, with Pause media)",
     ),
     key(
+        "discord_voice",
+        Kind::Choice(&["off", "mute", "deafen"]),
+        "Windows: mute (microphone) or deafen (microphone and sound) Discord while you dictate",
+    ),
+    optional(
+        "discord_client_id",
+        Kind::Text,
+        "Client ID of your Discord application, used for Discord's local RPC",
+    ),
+    optional(
+        "discord_client_secret",
+        Kind::Text,
+        "Client secret of your Discord application, used for Discord's local RPC",
+    ),
+    key(
         "double_tap_lock",
         Kind::Bool,
         "Double-tap the dictation shortcut to keep recording hands-free",

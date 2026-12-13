@@ -112,6 +112,7 @@ pub struct AudioSuppressor {
     hold: Hold,
     requests: Option<Sender<SessionRequest>>,
     active: AtomicBool,
+    discord: Option<std::sync::Mutex<crate::windows::discord_voice::DiscordHold>>,
 }
 
 impl AudioSuppressor {
@@ -122,7 +123,11 @@ impl AudioSuppressor {
 
     /// "While dictating" for a dictation, which also prevents idle sleep.
     pub fn start(mode: WhileDictating) -> Self {
-        Self::for_hold(Hold::dictation(mode))
+        let mut suppressor = Self::for_hold(Hold::dictation(mode));
+        suppressor.discord = Some(std::sync::Mutex::new(
+            crate::windows::discord_voice::DiscordHold::new(),
+        ));
+        suppressor
     }
 
     fn for_hold(hold: Hold) -> Self {
@@ -132,6 +137,7 @@ impl AudioSuppressor {
                 hold,
                 requests: None,
                 active: AtomicBool::new(false),
+                discord: None,
             };
         }
         Self {
@@ -139,6 +145,7 @@ impl AudioSuppressor {
             hold,
             requests: shared_worker(),
             active: AtomicBool::new(false),
+            discord: None,
         }
     }
 
@@ -149,10 +156,17 @@ impl AudioSuppressor {
             hold,
             requests: (!hold.is_empty()).then_some(requests),
             active: AtomicBool::new(false),
+            discord: None,
         }
     }
 
     pub fn suppress(&self) {
+        if let Some(discord) = &self.discord {
+            discord
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .engage();
+        }
         if let Some(requests) = &self.requests {
             self.active.store(true, Ordering::Release);
             let _ = requests.send(SessionRequest::Suppress {
@@ -163,6 +177,12 @@ impl AudioSuppressor {
     }
 
     pub fn restore(&self) {
+        if let Some(discord) = &self.discord {
+            discord
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .release();
+        }
         if let Some(requests) = &self.requests {
             self.active.store(false, Ordering::Release);
             let _ = requests.send(SessionRequest::Restore { id: self.id });
