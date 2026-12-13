@@ -20,7 +20,7 @@ use super::lists::{PermissionControl, permission_control, slider};
 use super::platform::PlatformRequest;
 use super::settings::{self as s, Capture, Face};
 use super::{Menu, Pane, Request, ShortcutTarget, Ui};
-use crate::app_settings::{DiscordVoice, IndicatorPosition, RecordingAudioBehavior, UpdateChannel};
+use crate::app_settings::{IndicatorPosition, RecordingAudioBehavior, UpdateChannel};
 use crate::desktop::host::DesktopAction;
 use crate::desktop::i18n::{tr, tr_fill, tr_named};
 use crate::desktop::login_item::LoginItemStatus;
@@ -28,6 +28,7 @@ use crate::desktop::onboarding::PermissionKind;
 use crate::transcription::models as transcription_models;
 
 pub(in crate::rune_ui) mod chinese;
+pub(in crate::rune_ui) mod discord;
 mod model_switch;
 pub(in crate::rune_ui) mod my_languages;
 mod page;
@@ -886,30 +887,6 @@ fn audio(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
         },
         layer,
     ));
-    if ui.platform.caps.os == super::platform::Os::Windows {
-        rows.push(pick_row(
-            ui,
-            p,
-            "discord-while-dictating",
-            &MUTE,
-            tr("Discord while dictating"),
-            DiscordVoice::ALL
-                .iter()
-                .map(|mode| tr(mode.label()))
-                .collect(),
-            DiscordVoice::ALL
-                .iter()
-                .position(|mode| *mode == settings.discord_voice)
-                .unwrap_or(0),
-            |ui, index| {
-                let mode = DiscordVoice::ALL[index];
-                if ui.settings.discord_voice != mode {
-                    ui.update(|settings| settings.discord_voice = mode);
-                }
-            },
-            layer,
-        ));
-    }
     if settings.recording_audio_behavior == RecordingAudioBehavior::Duck {
         let volume = ui
             .duck_volume_drag

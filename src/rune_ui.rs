@@ -553,6 +553,7 @@ pub(crate) struct Ui {
     /// When a text field last changed without being saved.
     draft_since: Option<Instant>,
     duck_volume_drag: Option<f32>,
+    discord: general::discord::DiscordForm,
     models: models::Models,
     history: history::HistoryPane,
     /// Labs › Transcribe dropped audio: the drop target, its queue, and the
@@ -708,6 +709,7 @@ impl Ui {
             preparing: None,
             draft_since: None,
             duck_volume_drag: None,
+            discord: Default::default(),
             models: models::Models::default(),
             history: history::HistoryPane::default(),
             drop: drop_transcribe::DropTranscribe::default(),

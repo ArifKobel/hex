@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +22,34 @@ const MAX_FRAME: usize = 1 << 20;
 enum Request {
     Engage { id: u64, mode: DiscordVoice },
     Release { id: u64 },
+    Connect(DiscordApp),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Status {
+    Idle,
+    Connecting,
+    Connected,
+    Failed(String),
+}
+
+static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
+
+fn set_status(status: Status) {
+    *STATUS.lock().unwrap_or_else(|error| error.into_inner()) = status;
+}
+
+pub fn status() -> Status {
+    STATUS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+pub fn connect(app: DiscordApp) {
+    if let Some(worker) = worker() {
+        let _ = worker.send(Request::Connect(app));
+    }
 }
 
 pub struct DiscordHold {
@@ -91,6 +119,7 @@ struct Worker {
     client: Option<Client>,
     holders: HashSet<u64>,
     before: Option<VoiceState>,
+    app: Option<DiscordApp>,
 }
 
 impl Worker {
@@ -118,6 +147,15 @@ impl Worker {
                 Request::Release { id } => {
                     if self.holders.remove(&id) && self.holders.is_empty() {
                         self.restore();
+                    }
+                }
+                Request::Connect(app) => {
+                    if self.holders.is_empty() {
+                        self.client = None;
+                    }
+                    self.app = Some(app);
+                    if let Err(error) = self.with_client(|_| Ok(())) {
+                        tracing::warn!(error = %error, "could not connect to Discord");
                     }
                 }
             }
@@ -156,10 +194,22 @@ impl Worker {
     fn with_client<T>(&mut self, mut action: impl FnMut(&mut Client) -> Result<T>) -> Result<T> {
         for attempt in 0..2 {
             if self.client.is_none() {
-                let app = crate::app_settings::discord_app().ok_or_else(|| {
-                    eyre!("set discord_client_id and discord_client_secret first")
-                })?;
-                self.client = Some(Client::connect(app)?);
+                let app = self
+                    .app
+                    .clone()
+                    .or_else(crate::app_settings::discord_app)
+                    .ok_or_else(|| eyre!("enter the Client ID and Client Secret first"))?;
+                set_status(Status::Connecting);
+                match Client::connect(app) {
+                    Ok(client) => {
+                        set_status(Status::Connected);
+                        self.client = Some(client);
+                    }
+                    Err(error) => {
+                        set_status(Status::Failed(error.to_string()));
+                        return Err(error);
+                    }
+                }
             }
             let client = self.client.as_mut().expect("connected above");
             match action(client) {
@@ -180,14 +230,14 @@ fn collapse(requests: Vec<Request>) -> Vec<Request> {
         .iter()
         .filter_map(|request| match request {
             Request::Release { id } => Some(*id),
-            Request::Engage { .. } => None,
+            Request::Engage { .. } | Request::Connect(_) => None,
         })
         .collect();
     let engaged: HashSet<u64> = requests
         .iter()
         .filter_map(|request| match request {
             Request::Engage { id, .. } => Some(*id),
-            Request::Release { .. } => None,
+            Request::Release { .. } | Request::Connect(_) => None,
         })
         .collect();
     requests
@@ -195,6 +245,7 @@ fn collapse(requests: Vec<Request>) -> Vec<Request> {
         .filter(|request| match request {
             Request::Engage { id, .. } => !released.contains(id),
             Request::Release { id } => !engaged.contains(id),
+            Request::Connect(_) => true,
         })
         .collect()
 }
@@ -445,6 +496,7 @@ mod tests {
             .map(|request| match request {
                 Request::Engage { id, .. } => (true, *id),
                 Request::Release { id } => (false, *id),
+                Request::Connect(_) => (false, 0),
             })
             .collect()
     }

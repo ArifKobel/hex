@@ -18,6 +18,7 @@ pub(in crate::rune_ui) fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         .child(crate::rune_ui::agent_card::section(ui, p));
     for (key, title, rows) in [
         ("audio", tr("Audio"), audio(ui, p, layer)),
+        ("discord", "Discord", discord::rows(ui, p, layer)),
         ("more-dictation", tr("Dictation"), dictation(ui, p, layer)),
         ("output", tr("Pasting"), pasting(ui, p)),
     ] {
